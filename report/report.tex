@@ -1,0 +1,560 @@
+% Compile with pdfLaTeX (run twice). No BibTeX or biber pass is required.
+% Recommended: upload this file to Overleaf and compile with pdfLaTeX.
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{textcomp}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{microtype}
+\usepackage{setspace}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,calc}
+\usepackage{fancyhdr}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{HTML}{1F4E79}
+\definecolor{soft}{HTML}{EEF3F8}
+\definecolor{risk}{HTML}{B03A2E}
+\definecolor{safe}{HTML}{1E8449}
+\definecolor{review}{HTML}{B9770E}
+
+\setstretch{1.0}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.35em}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\titleformat{\section}{\large\bfseries\color{accent}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{accent}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.1ex plus .3ex}{0.5ex}
+\titlespacing*{\subsection}{0pt}{0.8ex plus .2ex}{0.3ex}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Project 11: DevSecOps Auditor}
+\fancyhead[R]{\small Datamining --- 2026}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  columns=fullflexible,
+  frame=single,
+  rulecolor=\color{black!25},
+  backgroundcolor=\color{black!3},
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=0.5em,
+  belowskip=0.5em
+}
+
+\begin{document}
+
+\begin{titlepage}
+\thispagestyle{empty}
+\centering
+\vspace*{1.0cm}
+{\color{accent}\rule{\textwidth}{1.2pt}}\\[0.55cm]
+{\LARGE\bfseries Project 11: DevSecOps Auditor\par}
+\vspace{0.25cm}
+{\Large Technical Report\par}
+\vspace{0.35cm}
+{\color{accent}\rule{\textwidth}{0.6pt}}\\[1.1cm]
+
+{\large\bfseries Authors\par}
+\vspace{0.35cm}
+BENTARZI Kenza\\ \small Agent 1 --- Random Forest\\[0.45cm]
+BOUDRA Ismail\\ \small Agent 2 --- CodeBERT\\[0.45cm]
+AITZEKAGH M'hamed\\ \small Agent 3 --- Decision Tree and Web Application\\[1.2cm]
+
+{\large\bfseries Course\par}
+Datamining\\[0.7cm]
+{\large\bfseries Institution\par}
+University of M'hamed Bougara Boumerdes\\[0.7cm]
+{\large\bfseries Submission date\par}
+29 November 2026
+\vfill
+{\small Local-only prototype. Source code is analyzed, never executed.}
+\end{titlepage}
+\setcounter{page}{2}
+
+\begin{abstract}
+\noindent
+Software vulnerabilities discovered late in the delivery pipeline are expensive to fix and risky to deploy. This report presents Project 11, a three-agent DevSecOps auditor that combines structural defect prediction, semantic vulnerability detection, and a conservative gatekeeper. Agent 1 is a Random Forest trained on NASA/PROMISE PC1 metrics. Agent 2 is a fine-tuned CodeBERT classifier trained on CodeXGLUE and DiverseVul. Agent 3 is a decision tree that encodes a consensus and fail-safe policy. The system exposes a Python API, a command-line interface, and a local web interface. On the held-out PC1 split, Agent 1 reaches ROC-AUC 0.885 and recall 0.571 at its recall-oriented threshold; Agent 2 reports F1 0.688 and recall 0.845 on its combined test set. End-to-end, a safe example is passed and a command-injection example is blocked, while missing metrics or agent errors produce \texttt{REVIEW} rather than an unsafe \texttt{PASS}. The report also documents important limitations: defect labels are not vulnerability labels, the transformer is evaluated out of its C/C++ domain on Python examples, scores are uncalibrated, and the gatekeeper's 100\% policy agreement is tautological. The prototype is therefore a transparent decision-support tool, not a replacement for production static analysis.
+
+\vspace{0.4em}
+\noindent\textbf{Keywords:} DevSecOps, vulnerability detection, defect prediction, Random Forest, CodeBERT, decision tree, fail-safe gate.
+\end{abstract}
+
+\clearpage
+\setcounter{tocdepth}{1}
+\tableofcontents
+\clearpage
+
+\section{Introduction}
+\label{sec:intro}
+
+DevSecOps extends DevOps by integrating security activities into the continuous integration and delivery (CI/CD) pipeline rather than treating security as a final audit \cite{myrbakken2017}. Frameworks such as the NIST Secure Software Development Framework and the OWASP Top 10 recommend continuous verification, but manual review cannot keep pace with frequent commits \cite{nistssdf,owasp}. Automated tools are therefore needed to triage changes and to block deployments that present unacceptable risk.
+
+The central problem is not only detection but decision-making under uncertainty. Static analysers produce many findings, some of which are false positives; machine-learning models produce scores that are difficult to interpret; and a security gate that fails open is worse than no gate at all. Project 11 addresses this problem with three complementary agents. Agent 1 estimates structural risk from software metrics using a Random Forest. Agent 2 estimates semantic vulnerability risk from source code using a fine-tuned CodeBERT model. Agent 3 combines both signals with a decision tree that implements a consensus and fail-safe policy: agreement produces \texttt{PASS} or \texttt{FAIL}, disagreement produces \texttt{REVIEW}, and any error or missing input also produces \texttt{REVIEW}.
+
+This report makes five contributions. First, it describes a modular three-agent architecture with explicit JSON contracts between agents. Second, it presents the training, threshold selection, and evaluation of each model. Third, it documents a conservative gate that never returns \texttt{PASS} when an agent fails. Fourth, it provides a CLI, a local web interface, a demonstration script, and four test suites. Fifth, it offers a critical evaluation of the prototype, including threats to validity that are often omitted from student projects.
+
+The scope is deliberately limited. The system operates at file or function level, Agent 1 requires metrics that must be supplied by the user, and the models are trained on datasets that differ from the Python examples used in the demonstration. The prototype is therefore a decision-support component, not a production replacement for a mature static application security testing (SAST) platform. Section~\ref{sec:background} reviews the background, Section~\ref{sec:data} describes the data, Section~\ref{sec:architecture} presents the architecture, Sections~\ref{sec:agent1}--\ref{sec:agent3} describe the three agents, Section~\ref{sec:implementation} covers implementation and testing, Section~\ref{sec:evaluation} discusses evaluation and limitations, and Section~\ref{sec:conclusion} concludes.
+
+\section{Background and Related Work}
+\label{sec:background}
+
+\subsection{DevSecOps and automated security gates}
+DevSecOps is a socio-technical approach that embeds security practices, automation, and shared responsibility into the software delivery lifecycle \cite{myrbakken2017}. The NIST SSDF organises these practices into prepare, protect, produce, and respond activities \cite{nistssdf}, while the OWASP Top 10 highlights recurring risk categories such as injection and broken access control \cite{owasp}. In a CI/CD pipeline, a security gate can be implemented as a required check that examines a change and returns a pass, review, or fail decision. The gate must be fast, reproducible, and conservative: a false negative may allow a vulnerability into production, whereas a false positive only costs reviewer time.
+
+\subsection{Defect prediction from software metrics}
+Software defect prediction uses historical data to estimate whether a module is likely to contain defects. The NASA/PROMISE repository provides classical datasets with metrics such as lines of code, cyclomatic complexity, and Halstead measures \cite{nasa}. McCabe's cyclomatic complexity counts independent paths through a program \cite{mccabe}, while Halstead's metrics estimate program volume and effort from operators and operands \cite{halstead}. Menzies et al. showed that static code attributes can support useful defect predictors \cite{menzies}, and subsequent work has examined the methodological risks of small datasets and optimistic evaluation \cite{shepperd}. Tree ensembles such as Random Forests are robust to irrelevant features and monotonic scaling, which makes them a practical baseline for tabular metrics \cite{breiman}. Class imbalance is common in defect data; the Synthetic Minority Over-sampling Technique (SMOTE) addresses it by synthesising minority examples in feature space \cite{chawla}.
+
+\subsection{Transformer models for code}
+CodeBERT is a bimodal pre-trained model for programming and natural languages \cite{codebert}. Fine-tuning it on labelled code enables function-level classification tasks. CodeXGLUE provides a benchmark suite for code understanding and generation, including defect detection \cite{codexglue}, while DiverseVul contributes a large, more diverse C/C++ vulnerability dataset \cite{diversevul}. Transformer models capture semantic patterns that metrics cannot express, but they are sensitive to distribution shift, truncation, and formatting. Their outputs are also poorly calibrated by default \cite{guo}, which matters when a fixed threshold drives a security decision.
+
+\subsection{Ensembles, gating, and calibration}
+Combining a tabular model with a code model is a form of late fusion. A gate can use a learned meta-classifier or an explicit policy. An explicit policy is easier to audit and test, but it does not discover new decision boundaries. Calibration is a separate concern: a score of 0.8 should mean roughly an 80\% chance of the positive class if it is used as a probability. Modern neural networks are often over-confident \cite{guo}, and Random Forest probabilities are also not guaranteed to be calibrated. For these reasons, this project reports scores as risk indicators and uses thresholds rather than treating them as probabilities.
+
+\subsection{Positioning}
+The project does not claim a new state-of-the-art detector. Its contribution is engineering integration: two heterogeneous signals, a deterministic gate, explicit contracts, fail-safe behaviour, and a reproducible demonstration. This positioning is consistent with the observation that many machine-learning systems fail not because of model accuracy but because of integration, monitoring, and technical debt \cite{sculley}.
+
+\section{Data and Preprocessing}
+\label{sec:data}
+
+\subsection{NASA/PROMISE PC1 for Agent 1}
+Agent 1 is trained on the PC1 dataset from the NASA/PROMISE repository \cite{nasa}. The raw file contains 21 numeric metrics per module and a defect label. Missing values are encoded as \texttt{?} and are converted to \texttt{NaN} during loading. Duplicate rows are removed because they can leak information between training and test splits. After cleaning, the dataset contains 948 samples with a defect rate of 7.38\%. A stratified 80/20 split yields 758 training samples and 190 test samples, of which only 14 are defective. This small positive count is an important limitation: a single misclassification changes recall by more than seven percentage points.
+
+Five deterministic ratios are added to the 21 raw features: complexity density, effort per line, comment ratio, branch density, and operand reuse. These features are computed identically at training and inference time. A bug-density feature was deliberately not used because it would require the label and would therefore leak the target. Missing values in the training pipeline are imputed with the median; no scaling is applied because Random Forests are invariant to monotonic feature transformations.
+
+\subsection{Class imbalance}
+The training pipeline uses SMOTE inside an imbalanced-learn pipeline \cite{chawla}. Because the sampler is part of the pipeline, it is applied only to the training folds during cross-validation and never to validation or test data. This design avoids the common mistake of synthesising minority samples before splitting, which would inflate performance estimates. The final model uses 200 trees, a maximum depth of 15, a minimum leaf size of 2, balanced class weights, and five SMOTE neighbours.
+
+\subsection{CodeXGLUE and DiverseVul for Agent 2}
+Agent 2 is fine-tuned on a combination of CodeXGLUE defect detection \cite{codexglue} and DiverseVul \cite{diversevul}. Both sources contain C/C++ code labelled as safe or vulnerable. The model uses a maximum sequence length of 384 tokens; longer inputs are truncated. The local artifact directory stores the resulting weights, tokenizer, configuration, and metadata, but not the full training corpus. Consequently, the reported metrics can be checked against the saved metadata, but the fine-tuning run cannot be reproduced from this repository alone.
+
+\subsection{Synthetic policy grid for Agent 3}
+Agent 3 is not trained on ground-truth verdicts. It is trained on a synthetic grid of 8,100 rows generated from 45 risk ratios in the range 0--2 for each agent, combined with the four possible boolean risk states. Each row is labelled by the consensus policy described in Section~\ref{sec:agent3}. The grid teaches the tree to reproduce the policy, not to discover which verdict is correct. This distinction is essential when interpreting the reported 100\% agreement.
+
+\begin{table}[htbp]
+\centering
+\caption{Data sources used by the three agents.}
+\label{tab:data}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}l l L@{}}
+\toprule
+Dataset & Role & Labels and notes \\
+\midrule
+NASA/PROMISE PC1 & Agent 1 & Defect / no defect; 948 rows after de-duplication; 7.38\% defect rate; 21 metrics. \\
+CodeXGLUE & Agent 2 & Safe / vulnerable; C/C++ function-level defect detection benchmark. \\
+DiverseVul & Agent 2 & Safe / vulnerable; real-world C/C++ vulnerabilities. \\
+Synthetic grid & Agent 3 & PASS / REVIEW / FAIL; 8,100 rows labelled by the consensus policy; not ground truth. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Reproducibility caveats}
+The PC1 CSV file is excluded from version control, and the Agent 2 weights are also ignored because of their size. A reader who clones the repository must download PC1 from the cited repository and obtain the transformer weights separately. The result logs are stored as UTF-16 text, which is readable but inconvenient for automated processing. These choices do not invalidate the reported results, but they limit independent reproduction; Appendix~\ref{app:repro} lists the commands and artifact map.
+
+\section{System Architecture}
+\label{sec:architecture}
+
+\subsection{Pipeline}
+Figure~\ref{fig:pipeline} shows the pipeline. The input is a source file and, optionally, a JSON object containing the 21 NASA/PROMISE metrics. Agent 2 always runs on the source code. Agent 1 runs only when metrics are available; otherwise it returns an error and Agent 3 routes the case to \texttt{REVIEW}. Agent 3 consumes the two standardized results and returns a verdict, a confidence value, and a reason.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={rectangle, rounded corners=2pt, draw=accent, thick,
+              fill=soft, align=center, minimum height=11mm,
+              text width=31mm, inner sep=3pt},
+  input/.style={rectangle, rounded corners=2pt, draw=black!55,
+                fill=white, align=center, minimum height=11mm,
+                text width=30mm, inner sep=3pt},
+  result/.style={rectangle, rounded corners=2pt, draw=accent, very thick,
+                 fill=accent!10, align=center, minimum height=11mm,
+                 text width=30mm, inner sep=3pt, font=\small\bfseries},
+  arr/.style={-{Latex[length=2mm]}, thick, draw=black!65}
+]
+\node[input] (code) {Source code\\+ optional metrics};
+\node[box, right=9mm of code] (a2) {Agent 2\\CodeBERT\\semantic score};
+\node[box, above=7mm of a2] (a1) {Agent 1\\Random Forest\\structural score};
+\node[box, right=9mm of a2] (a3) {Agent 3\\decision tree\\gatekeeper};
+\node[result, right=9mm of a3] (verdict) {PASS\\REVIEW\\FAIL};
+\draw[arr] (code) -- (a2);
+\draw[arr] (code.north) |- (a1.west);
+\draw[arr] (a1) -- (a3);
+\draw[arr] (a2) -- (a3);
+\draw[arr] (a3) -- (verdict);
+\end{tikzpicture}
+\caption{Three-agent architecture. Agent 1 uses 21 metrics plus five engineered ratios; Agent 2 uses up to 384 tokens of source code; Agent 3 combines both results with a consensus and fail-safe policy.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Agent contracts}
+Each agent returns a dictionary with a status field. This contract is the main integration mechanism and is deliberately simple so that the system can be tested without loading the heavy models.
+
+\begin{minipage}{\textwidth}
+\begin{lstlisting}
+Agent 1 -> {"struct_risk_score": 0.5105, "high_risk": true,
+            "threshold": 0.3183, "status": "ok", "reason": ""}
+Agent 2 -> {"transformer_risk_score": 0.5821, "vulnerable": true,
+            "threshold": 0.45, "status": "ok", "reason": ""}
+Agent 3 -> {"verdict": "FAIL", "confidence": 1.0,
+            "status": "ok", "reason": "both agents flagged risk"}
+\end{lstlisting}
+\end{minipage}
+
+The \texttt{status} field is either \texttt{ok} or \texttt{error}. A missing model, a missing dependency, an invalid score, or malformed input must produce \texttt{error}, never an exception that reaches the caller. This convention is enforced in all three agents and is tested explicitly.
+
+\subsection{Fail-safe policy}
+The gate is conservative. \texttt{PASS} requires both agents to report low risk. \texttt{FAIL} requires both agents to report high risk. Any disagreement, error, missing field, non-finite score, or out-of-range value produces \texttt{REVIEW}. This policy prioritises safety over automation: the system may ask a human to inspect a safe change, but it should not silently approve a risky one.
+
+\subsection{Interfaces}
+The system exposes three interfaces. The Python API is the lowest level and is used by the tests. The CLI, \texttt{infer.py}, supports single files, batch mode, JSON output, and exit codes suitable for CI. The web interface, \texttt{webapp.py} plus the files in \texttt{web/}, provides a local single-page application for demonstrations. All interfaces call the same agent functions, so behaviour is consistent.
+
+\subsection{Security properties}
+The web server is implemented with the Python standard library and binds to localhost by default. Uploaded code is analysed as text and is never executed. The server enforces limits of 2~MB for source code, 512~KB for metrics, and 4~MB for the request body, and it serialises inference with a lock. These properties reduce accidental risk in a demonstration, but they are not a substitute for authentication, transport security, and sandboxing in a deployed system.
+
+\section{Agent 1: Structural Risk with a Random Forest}
+\label{sec:agent1}
+
+\subsection{Model and features}
+Agent 1 receives the 21 PC1 metrics and derives five ratios: complexity density, effort per line, comment ratio, branch density, and operand reuse. The model is a scikit-learn pipeline with median imputation, SMOTE, and a Random Forest classifier. A randomised search evaluates 20 parameter combinations with five-fold stratified cross-validation, using average precision as the search score. The final configuration is 200 trees, maximum depth 15, minimum leaf size 2, balanced class weights, and five SMOTE neighbours.
+
+\subsection{Threshold selection}
+The default 0.5 threshold is not appropriate for a security gate because the positive class is rare. The threshold is therefore selected from out-of-fold predictions on the training set only. For each candidate threshold, the pipeline computes precision, recall, and the $F_2$ score, which weights recall four times more than precision. The selected threshold is 0.3183. Using out-of-fold training predictions avoids tuning on the test set, although the test set is still reused when comparing model versions.
+
+\subsection{Results}
+Table~\ref{tab:a1results} summarises the held-out results. Version 1 is an earlier baseline; version 2 is the final model. At the default threshold, version 2 achieves 0.895 accuracy and 0.375 F1. At the tuned threshold, recall rises from 0.429 to 0.571, but precision falls from 0.333 to 0.267 and F1 falls slightly from 0.375 to 0.364. This is the intended trade-off: the gate is designed to miss fewer defective modules, accepting more false alarms. The tuned confusion matrix is $[[154,22],[6,8]]$, compared with $[[164,12],[8,6]]$ at the default threshold. The dummy baseline achieves zero defect recall, which confirms that the dataset is imbalanced enough for accuracy alone to be misleading.
+
+\begin{table}[htbp]
+\centering
+\caption{Agent 1 held-out results on PC1 (190 rows, 14 positives).}
+\label{tab:a1results}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Version / operating point & Acc. & Prec. & Rec. & F1 & ROC-AUC \\
+\midrule
+v1, threshold 0.50 & 0.889 & 0.294 & 0.357 & 0.323 & 0.872 \\
+v2, threshold 0.50 & 0.895 & 0.333 & 0.429 & 0.375 & 0.885 \\
+v2, threshold 0.3183 & 0.853 & 0.267 & 0.571 & 0.364 & 0.885 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Interpretation and limitations}
+The ROC-AUC of 0.885 indicates useful ranking ability, but the precision at the tuned threshold is low: only about one in four alerts is a true defect. This is acceptable only if the gate is used as a triage step. The test set contains 14 positives, so the confidence interval around recall is wide; the difference between 0.429 and 0.571 corresponds to two additional true positives. The model predicts defects, not vulnerabilities, and the metrics describe structure rather than data flow. A complex module may be defect-prone without being exploitable, and a simple module may contain a serious injection flaw. Agent 1 is therefore a structural prior, not a vulnerability detector.
+
+\section{Agent 2: Semantic Risk with CodeBERT}
+\label{sec:agent2}
+
+\subsection{Model and data}
+Agent 2 wraps a CodeBERT-base model fine-tuned for binary classification \cite{codebert}. The labels are \texttt{safe} and \texttt{vulnerable}, the maximum sequence length is 384 tokens, and the decision threshold stored in the model metadata is 0.45. The training data combine CodeXGLUE defect detection \cite{codexglue} and DiverseVul \cite{diversevul}. The wrapper loads the tokenizer and model lazily, caches them per artifact directory, runs inference on GPU when available and on CPU otherwise, and converts logits to a probability with softmax. It supports both single-logit and two-logit heads, although the saved model uses the latter.
+
+\subsection{Results}
+Table~\ref{tab:a2results} reports the metadata supplied with the model. The combined test set reaches F1 0.6881, precision 0.5804, recall 0.8450, and ROC-AUC 0.7475. Recall is clearly favoured over precision, which is consistent with a security use case but implies many false positives. The per-source results are similar, with slightly higher recall on CodeXGLUE and slightly higher ROC-AUC on DiverseVul.
+
+\begin{table}[htbp]
+\centering
+\caption{Agent 2 reported metrics.}
+\label{tab:a2results}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Test set & Precision & Recall & F1 & ROC-AUC \\
+\midrule
+Combined & 0.5804 & 0.8450 & 0.6881 & 0.7475 \\
+CodeXGLUE & 0.5770 & 0.8730 & 0.6948 & 0.7290 \\
+DiverseVul & 0.5831 & 0.8241 & 0.6830 & 0.7577 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Threshold discrepancy}
+The model metadata specifies a threshold of 0.45, and the wrapper returns this value at inference time. Agent 3 metadata and some tests still contain 0.51, a value inherited from an earlier model version. The effective runtime threshold is therefore 0.45, because Agent 2 supplies its own threshold and Agent 3 uses it. The 0.51 value is only a fallback when the threshold is missing. This discrepancy does not change current verdicts, but it is a versioning defect that should be removed before publication.
+
+\subsection{Formatting sensitivity and domain shift}
+The model was trained on C/C++ code, but the demonstration uses Python. This is a distribution shift, and the scores reflect it. Three variants of the same command-injection pattern received 0.4340 in \texttt{demo.py}, 0.5636 in the Agent 2 test, and 0.5821 in \texttt{examples/vulnerable.py}. The snippets are semantically similar, yet the first falls below the 0.45 threshold and the others fall above it. The difference is attributable to formatting and surrounding context rather than to a change in the vulnerability. This is a concrete example of why a single transformer score should not be treated as a definitive verdict, and why the consensus gate is useful.
+
+\subsection{Interpretation and limitations}
+The transformer adds semantic signal that metrics cannot provide, but its precision is modest and its calibration is unknown. The reported F1 is measured on C/C++ data, so the Python demonstration is illustrative rather than a validated evaluation. The wrapper does not expose attention or token-level explanations, which makes false positives difficult to diagnose. The model is also large (approximately 500~MB), which limits deployment on constrained runners.
+
+\section{Agent 3: Decision-Tree Gatekeeper}
+\label{sec:agent3}
+
+\subsection{Policy}
+Agent 3 implements the policy in Table~\ref{tab:policy}. The policy is intentionally simple: agreement between the two agents produces a definitive verdict, disagreement produces \texttt{REVIEW}, and any error produces \texttt{REVIEW}. The tree receives four features: the two boolean risk flags and the two risk ratios (score divided by threshold). The ratios are intended to provide a graded signal near the decision boundary, although the exported tree does not use them.
+
+\begin{table}[htbp]
+\centering
+\caption{Agent 3 consensus and fail-safe policy.}
+\label{tab:policy}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}l l l L@{}}
+\toprule
+Agent 1 & Agent 2 & Verdict & Rationale \\
+\midrule
+Low risk & Not vulnerable & \textcolor{safe}{\textbf{PASS}} & Both signals are low. \\
+High risk & Vulnerable & \textcolor{risk}{\textbf{FAIL}} & Both signals are high. \\
+High risk & Not vulnerable & \textcolor{review}{\textbf{REVIEW}} & The agents disagree. \\
+Low risk & Vulnerable & \textcolor{review}{\textbf{REVIEW}} & The agents disagree. \\
+Error / missing & Any & \textcolor{review}{\textbf{REVIEW}} & Fail-safe behaviour. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Training}
+The tree is trained on the synthetic grid described in Section~\ref{sec:data}. It has a maximum depth of 3 and uses seed 42. The exported tree is equivalent to four rules: low/low gives \texttt{PASS}, high/high gives \texttt{FAIL}, and the two mixed cases give \texttt{REVIEW}. The ratio features are present but are not used by the final tree because the policy depends only on the boolean flags. The reported policy agreement and training accuracy are both 1.0. This is expected and should not be presented as evidence of generalisation: the labels were generated by the same policy that the tree is asked to reproduce.
+
+\subsection{Safety guard and confidence}
+After prediction, the wrapper recomputes the policy verdict and compares it with the tree output. If they differ, the result is forced to \texttt{REVIEW} with an error status. This guard protects against a corrupted or replaced model artifact. The confidence value is the tree's class probability. Because the synthetic grid produces pure leaves, the confidence is 1.0 for almost every case. It is not a calibrated probability and should not be interpreted as one.
+
+\subsection{Value and limitations}
+The gatekeeper could be implemented as a few conditional statements. Its value is not predictive power but auditability: the policy is explicit, the tree can be exported and inspected, and the artifact is serialisable. The cost is that the system cannot learn that one agent is more reliable than the other, and the risk ratios are effectively ignored. A learned meta-classifier trained on labelled end-to-end outcomes could be more accurate, but it would require data that the project does not currently have.
+
+\section{Implementation, Testing, and Demonstration}
+\label{sec:implementation}
+
+\subsection{Implementation}
+The repository is organised around the three agents. \texttt{agents/agent1\_metrics.py} contains training and inference for the Random Forest. \texttt{agents/agent2\_transformer.py} wraps the CodeBERT artifact. \texttt{agents/agent3\_verdict.py} contains the policy, the tree training code, and the guard. \texttt{infer.py} provides the CLI, \texttt{webapp.py} serves the web interface, and \texttt{demo.py} runs a short end-to-end example. The models and their metadata are stored under \texttt{models/}. Dependencies are pinned in \texttt{requirements.txt}, including scikit-learn 1.7.2, imbalanced-learn 0.14.2, torch 2.15.0, and transformers 5.23.0.
+
+\subsection{CLI}
+The CLI supports a single file, batch mode with paired metrics, JSON output, and stdin. Exit codes are 0 when all files pass, 1 when any file fails, 2 when any file requires review or errors, and 3 for usage errors. This makes the tool usable as a CI step without parsing human-readable text.
+
+\begin{lstlisting}
+$ python infer.py --code examples/vulnerable.py \
+    --metrics examples/vulnerable.metrics.json
+File: examples/vulnerable.py
+Agent 1: status=ok score=0.5105 high_risk=True threshold=0.3183
+Agent 2: status=ok score=0.5821 vulnerable=True threshold=0.4500
+Agent 3: verdict=FAIL confidence=1.0000 reason=both agents flagged risk
+\end{lstlisting}
+
+\subsection{Web interface}
+The web interface is a local single-page application, shown schematically in Figure~\ref{fig:webui}. The left panel accepts pasted or uploaded source code and an optional metrics JSON. The right panel shows the verdict, both scores, the thresholds, and the raw response. The server exposes one endpoint, \texttt{POST /api/analyze}, and serves static files from \texttt{web/}. It uses a lock so that only one inference runs at a time, which is appropriate for a CPU-only demonstration.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  panel/.style={rectangle, rounded corners=3pt, draw=black!45,
+                fill=white, minimum height=36mm, text width=62mm,
+                align=left, inner sep=5pt},
+  arr/.style={-{Latex[length=2mm]}, thick, draw=black!60}
+]
+\node[panel] (input) {\textbf{Input panel}\\[2pt]
+  Source code: paste or upload\\[1pt]
+  Metrics: optional 21-key JSON\\[1pt]
+  \textbf{[Analyze code]}};
+\node[panel, right=22mm of input] (result) {\textbf{Result panel}\\[2pt]
+  Verdict: PASS / REVIEW / FAIL\\[1pt]
+  Agent 1 score and threshold\\[1pt]
+  Agent 2 score and threshold\\[1pt]
+  Raw JSON response};
+\draw[arr] (input) -- node[above, font=\scriptsize, align=center]{POST\\\texttt{/api/analyze}} (result);
+\end{tikzpicture}
+\caption{Web interface schematic. The server is local-only by default, enforces input-size limits, and never executes submitted code.}
+\label{fig:webui}
+\end{figure}
+
+\subsection{Tests}
+Four suites cover the system. \texttt{test\_agent1.py} trains a temporary model on synthetic data and checks valid input, monotonicity, missing features, non-numeric values, and a missing model file. \texttt{test\_agent2.py} checks scoring, determinism, threshold consistency, invalid inputs, and a missing model directory. \texttt{test\_agent3.py} checks the truth table, threshold fallback, agent errors, invalid scores, the policy guard, and a missing model. \texttt{test\_infer.py} checks single-file mode, batch mode, JSON output, missing metrics, usage errors, and exit codes. All four suites passed on 27 November 2026.
+
+\subsection{End-to-end demonstration}
+Table~\ref{tab:e2e} reports measured outputs. The safe example is passed, the vulnerable example is failed, and the same vulnerable file without metrics is routed to review. The demonstration script also shows a disagreement case: the same metrics are combined with a differently formatted command-injection snippet that Agent 2 scores at 0.4340, below its threshold, so the gate returns \texttt{REVIEW}. This is the intended behaviour: when the two signals disagree, the system asks for human review rather than making a binary decision.
+
+\begin{table}[htbp]
+\centering
+\caption{Measured end-to-end outputs.}
+\label{tab:e2e}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}L c c l c@{}}
+\toprule
+Input & Agent 1 & Agent 2 & Verdict & Exit \\
+\midrule
+\texttt{examples/safe.py} + metrics & 0.1220 low & 0.3013 safe & \textcolor{safe}{\textbf{PASS}} & 0 \\
+\texttt{examples/vulnerable.py} + metrics & 0.5105 high & 0.5821 vulnerable & \textcolor{risk}{\textbf{FAIL}} & 1 \\
+\texttt{examples/vulnerable.py}, no metrics & error & 0.5821 vulnerable & \textcolor{review}{\textbf{REVIEW}} & 2 \\
+\texttt{demo.py} top-level & 0.5105 high & 0.4340 safe & \textcolor{review}{\textbf{REVIEW}} & -- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Evaluation and Critical Discussion}
+\label{sec:evaluation}
+
+\subsection{Summary of evidence}
+The evidence supports three modest claims. First, the structural model ranks defective modules better than chance, with ROC-AUC 0.885 on the held-out PC1 split. Second, the semantic model detects many vulnerable C/C++ functions, with recall 0.845 but precision 0.580. Third, the gate behaves as specified: agreement produces a definitive verdict, disagreement produces review, and errors never produce pass. The evidence does not support a claim that the system detects vulnerabilities in arbitrary languages or repositories.
+
+\subsection{Construct validity}
+The most important threat is construct validity. Agent 1 is trained on defect labels, not vulnerability labels. A defect is a fault that may cause incorrect behaviour; a vulnerability is a weakness that can be exploited. The two concepts overlap but are not identical. The structural metrics also capture size and complexity rather than data flow, taint propagation, or access control. Agent 1 should therefore be described as a structural risk prior. Agent 2 is closer to the target construct because it is trained on vulnerability data, but its labels come from datasets whose collection methodology differs from the deployment context.
+
+\subsection{Internal validity}
+The training pipeline avoids several common pitfalls: duplicates are removed, SMOTE is applied only to training folds, and the threshold is chosen on out-of-fold training predictions. However, the hyperparameter search and the threshold selection both use the training data, and there is no nested cross-validation. The test set is reused when comparing version 1 and version 2, so the reported improvement may be optimistically biased. With 14 positives, the uncertainty around recall is large. Confidence intervals and repeated splits would strengthen the evaluation.
+
+\subsection{External validity}
+The external validity is limited. PC1 is a classical dataset from a specific domain, and Agent 2 is trained on C/C++ code. The demonstration uses Python, so the transformer is out of distribution. The formatting-sensitivity experiment shows that semantically similar snippets can cross the threshold depending on layout. The system also evaluates files or functions, whereas a deployment gate usually examines a change set or a repository. Repository-level evaluation would require a different data collection and labelling effort.
+
+\subsection{Conclusion validity}
+The gatekeeper's 100\% policy agreement is tautological: the tree is trained on labels generated by the same policy. It demonstrates that the artifact reproduces the specification, not that the policy is correct. The confidence value is 1.0 for almost every case and is not calibrated. Agent 1 and Agent 2 scores are also uncalibrated, so a score of 0.5 does not mean a 50\% probability. The 0.45 versus 0.51 threshold discrepancy is a versioning issue that should be fixed even though the effective runtime threshold is 0.45.
+
+\subsection{Operational and security considerations}
+The web server is local-only and does not execute code, which is appropriate for a demonstration. It does not provide authentication, transport security, rate limiting, or model integrity verification. If exposed beyond localhost, it would need those controls. The gate can also create an operational bottleneck: every disagreement becomes a manual review, and the transformer's modest precision may generate many disagreements. A production deployment would need a triage service-level objective, a feedback loop, and monitoring for drift. The system does not yet integrate with a CI provider, although the CLI exit codes provide a simple building block.
+
+\subsection{Usability}
+The largest usability barrier is Agent 1's input requirement. Users must supply 21 NASA/PROMISE metrics, which most developers do not have. The code-only mode always returns \texttt{REVIEW}, which is safe but not useful for automation. Automatic metric extraction, or a language-specific adapter, would be necessary for practical adoption.
+
+\subsection{What would change the conclusion}
+A repository-level benchmark with time-based splits, multi-language data, calibrated scores, and end-to-end labels would provide much stronger evidence. If a learned gate outperformed the explicit policy on such a benchmark, the current gatekeeper should be replaced. If calibration showed that the transformer's scores were reliable, the gate could use graded thresholds instead of booleans. Until then, the conservative policy is the defensible choice.
+
+\subsection{Strengths}
+The prototype has several genuine strengths. The agents are modular and independently testable. The contracts are explicit. The fail-safe behaviour is implemented consistently and tested. The CLI and web interface make the system demonstrable without notebooks. The report and model metadata document limitations rather than hiding them. These properties make the project a solid engineering baseline, even though the predictive claims are modest.
+
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+Project 11 delivers a three-agent DevSecOps auditor that combines structural metrics, semantic code analysis, and a conservative gate. Agent 1 provides a structural risk prior from NASA/PROMISE metrics, Agent 2 adds a CodeBERT-based semantic signal, and Agent 3 converts the two signals into \texttt{PASS}, \texttt{REVIEW}, or \texttt{FAIL} using a consensus and fail-safe policy. The system is implemented as a Python codebase with a CLI, a local web interface, a demonstration script, and four passing test suites. Measured examples show that a safe file is passed, a command-injection file is failed, and missing metrics or agent errors are routed to review.
+
+The evaluation also identifies clear limits. Defect labels are not vulnerability labels, the transformer is evaluated outside its training domain, the test set is small, the scores are uncalibrated, and the gatekeeper's perfect agreement is a consequence of its synthetic training labels. These limits do not undermine the engineering contribution, but they constrain the claims that can be made.
+
+Future work should proceed in four directions. First, automatic metric extraction and language adapters would remove the manual JSON barrier. Second, calibration and reliability diagrams would make the scores interpretable. Third, a repository-level, multi-language benchmark with time-based splits would provide a realistic evaluation. Fourth, integration with CI/CD, Static Analysis Results Interchange Format (SARIF) output, authentication, and drift monitoring would move the prototype toward deployment. A learned gate could be explored once labelled end-to-end outcomes are available, but the explicit policy remains a strong baseline because it is auditable and fail-safe.
+
+\section*{Team Contributions}
+
+Table~\ref{tab:team} summarises the division of work across the three members. The roles correspond to the primary implementation artifacts; the report synthesises the work of all three members.
+
+\begin{table}[htbp]
+\centering
+\caption{Team roles and primary artifacts.}
+\label{tab:team}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}l l L@{}}
+\toprule
+Member & Primary role & Main artifacts \\
+\midrule
+BENTARZI Kenza & Agent 1 --- Random Forest & \texttt{agent1\_metrics.py}\newline \texttt{agent1\_rf.*}\newline \texttt{test\_agent1.py} \\
+BOUDRA Ismail & Agent 2 --- CodeBERT & \texttt{agent2\_transformer.py}\newline \texttt{agent2\_transformer/}\newline \texttt{test\_agent2.py} \\
+AITZEKAGH M'hamed & Agent 3 --- Decision Tree and Web App & \texttt{agent3\_verdict.py}\newline \texttt{agent3\_dt.*}\newline \texttt{webapp.py}, \texttt{infer.py}\newline \texttt{demo.py}, \texttt{web/} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{thebibliography}{99}
+\footnotesize
+
+\bibitem{myrbakken2017}
+H. Myrbakken and R. Colomo-Palacios, ``DevSecOps: A multivocal literature review,'' in \emph{Software Process Improvement and Capability Determination (SPICE 2017)}, CCIS vol. 770, Springer, 2017, pp. 17--29.
+
+\bibitem{nistssdf}
+National Institute of Standards and Technology, ``Secure Software Development Framework (SSDF) Version 1.1,'' NIST Special Publication 800-218, 2022.
+
+\bibitem{owasp}
+OWASP Foundation, ``OWASP Top 10:2021 -- The Ten Most Critical Web Application Security Risks,'' 2021. [Online]. Available: \url{https://owasp.org/Top10/}
+
+\bibitem{nasa}
+NASA/PROMISE Dataset Repository, GitHub. [Online]. Available: \url{https://github.com/ApoorvaKrisna/NASA-promise-dataset-repository}
+
+\bibitem{mccabe}
+T. J. McCabe, ``A complexity measure,'' \emph{IEEE Transactions on Software Engineering}, vol. SE-2, no. 4, pp. 308--320, 1976.
+
+\bibitem{halstead}
+M. H. Halstead, \emph{Elements of Software Science}. New York, NY, USA: Elsevier, 1977.
+
+\bibitem{menzies}
+T. Menzies, J. Greenwald, and A. Frank, ``Data mining static code attributes to learn defect predictors,'' \emph{IEEE Transactions on Software Engineering}, vol. 33, no. 1, pp. 2--13, 2007.
+
+\bibitem{shepperd}
+M. Shepperd, D. Bowes, and T. Hall, ``Researcher bias: The use of machine learning in software defect prediction,'' \emph{IEEE Transactions on Software Engineering}, vol. 40, no. 6, pp. 603--616, 2014.
+
+\bibitem{breiman}
+L. Breiman, ``Random forests,'' \emph{Machine Learning}, vol. 45, no. 1, pp. 5--32, 2001.
+
+\bibitem{chawla}
+N. V. Chawla, K. W. Bowyer, L. O. Hall, and W. P. Kegelmeyer, ``SMOTE: Synthetic minority over-sampling technique,'' \emph{Journal of Artificial Intelligence Research}, vol. 16, pp. 321--357, 2002.
+
+\bibitem{codebert}
+Z. Feng \emph{et al.}, ``CodeBERT: A pre-trained model for programming and natural languages,'' in \emph{Findings of EMNLP}, 2020, pp. 1536--1547.
+
+\bibitem{codexglue}
+S. Lu \emph{et al.}, ``CodeXGLUE: A machine learning benchmark dataset for code understanding and generation,'' in \emph{NeurIPS Datasets and Benchmarks}, 2021.
+
+\bibitem{diversevul}
+Y. Chen \emph{et al.}, ``DiverseVul: A new vulnerable source code dataset for deep learning based vulnerability detection,'' in \emph{International Symposium on Research in Attacks, Intrusions and Defenses (RAID)}, 2023.
+
+\bibitem{guo}
+C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger, ``On calibration of modern neural networks,'' in \emph{Proceedings of the 34th International Conference on Machine Learning (ICML)}, 2017, pp. 1321--1330.
+
+\bibitem{sculley}
+D. Sculley, G. Holt, D. Golovin, E. Davydov, T. Phillips, D. Ebner, V. Chaudhary, M. Young, J.-F. Crespo, and D. Dennison, ``Hidden technical debt in machine learning systems,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2015, pp. 2503--2511.
+
+\end{thebibliography}
+
+\appendix
+\section{Reproducibility and Artifact Map}
+\label{app:repro}
+
+The following commands reproduce the training and evaluation workflow from the project root. The PC1 file must be downloaded from the NASA/PROMISE repository and placed at \texttt{data/pc1.csv}. The Agent 2 weights must be present at \texttt{models/agent2\_transformer/}.
+
+\begin{lstlisting}
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python agents/agent1_metrics.py train --data data/pc1.csv
+.venv/bin/python agents/agent3_verdict.py train
+.venv/bin/python test_agent1.py
+.venv/bin/python test_agent2.py
+.venv/bin/python test_agent3.py
+.venv/bin/python test_infer.py
+.venv/bin/python demo.py
+.venv/bin/python infer.py --code examples/vulnerable.py \
+    --metrics examples/vulnerable.metrics.json
+.venv/bin/python webapp.py
+\end{lstlisting}
+
+Table~\ref{tab:trace} maps each requirement from the project brief to the corresponding implementation artifact and evidence in this report.
+
+\begin{table}[htbp]
+\centering
+\caption{Requirement traceability for the project brief.}
+\label{tab:trace}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.6cm} L L@{}}
+\toprule
+Requirement & Implementation & Evidence \\
+\midrule
+NASA/PROMISE, CodeXGLUE, DiverseVul & Agent 1 and Agent 2 training data & Section~\ref{sec:data}, Table~\ref{tab:data} \\
+Random Forest on tabular metrics & \texttt{agent1\_metrics.py} & Section~\ref{sec:agent1}, Table~\ref{tab:a1results} \\
+Transformer on source code & \texttt{agent2\_transformer.py} & Section~\ref{sec:agent2}, Table~\ref{tab:a2results} \\
+Decision-tree production verdict & \texttt{agent3\_verdict.py} & Section~\ref{sec:agent3}, Table~\ref{tab:policy} \\
+Technical report & This document & Sections~\ref{sec:intro}--\ref{sec:conclusion} \\
+Documented source code & README, module docstrings, metadata & Repository root and \texttt{models/} \\
+Demonstration & \texttt{demo.py}, \texttt{infer.py}, \texttt{webapp.py} & Section~\ref{sec:implementation}, Table~\ref{tab:e2e} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}

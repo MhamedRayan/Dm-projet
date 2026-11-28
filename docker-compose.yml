@@ -1,0 +1,13 @@
+services:
+  auditor:
+    build: .
+    image: devsecops-auditor:latest
+    ports:
+      - "8000:8000"
+    volumes:
+      - agent2-models:/app/models/agent2_transformer
+    restart: unless-stopped
+
+volumes:
+  agent2-models:
+    name: devsecops-auditor-agent2

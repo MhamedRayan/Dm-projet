@@ -24,6 +24,10 @@
 ├── test_infer.py
 ├── examples/                    # sample code + metrics JSON
 ├── requirements.txt
+├── Dockerfile                   # container image
+├── docker-compose.yml           # one-command start + model volume
+├── docker-entrypoint.sh         # prefetch Agent 2 weights, then start UI
+├── .dockerignore
 ├── results_pc1.txt
 └── results_pc1_v2.txt
 ```
@@ -48,6 +52,33 @@ Agent 1 is skipped and the verdict is `REVIEW`.
 
 Options: `--host 0.0.0.0 --port 8080`. No extra dependencies; the UI is served
 by Python's standard library. Uploaded code is analyzed, never executed.
+
+## Docker (recommended for sharing)
+Build and start with one command:
+```
+docker compose up --build
+```
+Then open http://127.0.0.1:8000. The image includes Agent 1/3 models and all
+dependencies. Agent 2 weights are downloaded once at startup into the named
+volume `devsecops-auditor-agent2` (Compose key `agent2-models`, ~500 MB;
+progress appears in `docker compose logs`). Later starts reuse the volume:
+`docker compose down` keeps the model, while `docker compose down -v` removes it.
+
+If you already have the weights locally, put these files in
+`models/agent2_transformer/` before starting so nothing is downloaded:
+`config.json`, `model.safetensors`, `tokenizer.json`, `tokenizer_config.json`,
+`meta.json`.
+
+For an offline run with a local model folder:
+```
+docker build -t devsecops-auditor:latest .
+docker run --rm -p 8000:8000 \
+  -v "$PWD/models/agent2_transformer:/app/models/agent2_transformer" \
+  devsecops-auditor:latest
+```
+Use an absolute path on Windows/PowerShell. To change the host port, edit
+`docker-compose.yml` or replace `-p 8000:8000` with, for example,
+`-p 8080:8000` and open http://127.0.0.1:8080.
 
 ## Inference CLI
 Run the full chain on one file:

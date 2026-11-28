@@ -1,0 +1,12 @@
+.git
+.gitignore
+.gitattributes
+.venv
+__pycache__
+**/__pycache__
+*.pyc
+data
+report
+models/agent2_transformer
+results_pc1*.txt
+test_*.py
